@@ -1,5 +1,6 @@
 package org.coach.ai_coach_spring.controller;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.coach.ai_coach_spring.common.api.Result;
 import org.coach.ai_coach_spring.feign.WechatClient;
 import org.coach.ai_coach_spring.feign.dto.WechatAuthResponse;
@@ -9,6 +10,7 @@ import org.coach.ai_coach_spring.security.utils.JwtUtils;
 import org.coach.ai_coach_spring.service.SysAdminService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -29,6 +32,9 @@ public class AuthController {
 
     @Autowired
     private JwtUtils jwtUtils;
+
+    @Autowired
+    private StringRedisTemplate redisTemplate;
 
     @Value("${wx.miniapp.appid}")
     private String appid;
@@ -68,8 +74,23 @@ public class AuthController {
 
         Map<String, String> data = new HashMap<>();
         data.put("accessToken", accessToken);
-        data.put("openid", openid); // 返回给前端存入缓存
+        data.put("openid", openid);
 
         return Result.success("微信登录成功", data);
+    }
+
+    /**
+     * POST /api/v1/auth/logout/admin
+     * 安全鉴权闭环：管理员主动安全退出，后端抓取 Token 注入 Redis 拦截黑名单
+     */
+    @PostMapping("/logout/admin")
+    public Result<Void> adminLogout(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            String token = authHeader.substring(7);
+            // 强制将退出的 Token 注入黑名单，设置最大 7 天过期释放内存空间
+            redisTemplate.opsForValue().set("jwt:blacklist:" + token, "1", 7, TimeUnit.DAYS);
+        }
+        return Result.success("管理员安全登出成功", null);
     }
 }

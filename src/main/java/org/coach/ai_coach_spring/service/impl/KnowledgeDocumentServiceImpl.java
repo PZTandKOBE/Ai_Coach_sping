@@ -8,6 +8,7 @@ import org.coach.ai_coach_spring.model.entity.KnowledgeDocument;
 import org.coach.ai_coach_spring.service.KnowledgeDocumentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
@@ -29,7 +30,6 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         String originalFilename = file.getOriginalFilename();
         doc.setFileName(originalFilename);
 
-        // 简单提取文件后缀作为类型
         String fileType = "UNKNOWN";
         if (originalFilename != null && originalFilename.contains(".")) {
             fileType = originalFilename.substring(originalFilename.lastIndexOf(".") + 1).toUpperCase();
@@ -38,11 +38,11 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         doc.setStatus("PENDING");
         doc.setCreateTime(LocalDateTime.now());
         doc.setUpdateTime(LocalDateTime.now());
-        documentMapper.insert(doc); // 获取到了带 ID 的对象
+        documentMapper.insert(doc);
 
         try {
             // 2. 将文件流通过 Feign 转发给 Python 后端
-            UploadResponse pythonResponse = aiCoachClient.uploadKnowledgeDocument(file);
+            UploadResponse pythonResponse = aiCoachClient.uploadKnowledgeDocument(file, doc.getId());
 
             // 3. 根据 Python 的响应更新 MySQL 状态
             if ("success".equalsIgnoreCase(pythonResponse.getStatus())) {
@@ -53,7 +53,6 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
                 doc.setStatus("FAILED");
             }
         } catch (Exception e) {
-            // 如果 Feign 调用超时或报错，将状态置为 FAILED
             doc.setStatus("FAILED");
             System.err.println("调用 Python 解析文档失败: " + e.getMessage());
         }
@@ -68,5 +67,25 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         LambdaQueryWrapper<KnowledgeDocument> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.orderByDesc(KnowledgeDocument::getCreateTime);
         return documentMapper.selectList(queryWrapper);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteDocumentAndVector(Long id) {
+        KnowledgeDocument doc = documentMapper.selectById(id);
+        if (doc == null) {
+            throw new RuntimeException("文档记录不存在");
+        }
+
+        // 1. 优先物理清空本地 MySQL 元数据
+        documentMapper.deleteById(id);
+
+        try {
+            // 2. 联动通过 OpenFeign 内部接口远程通知 FastAPI 彻底清空 FAISS 中对应的文本向量切片
+            aiCoachClient.deleteVectorDocument(id);
+        } catch (Exception e) {
+            // 容错处理：记录异常，防止 Python 服务短暂波动引发 Spring Boot 本地数据库事务回滚
+            System.err.println("警告: MySQL 元数据已擦除，但向 Python 发送清理底层向量库指令失败: " + e.getMessage());
+        }
     }
 }

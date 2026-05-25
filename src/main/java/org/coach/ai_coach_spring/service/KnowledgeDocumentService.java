@@ -14,4 +14,9 @@ public interface KnowledgeDocumentService {
      * 获取后台文档列表
      */
     List<KnowledgeDocument> getDocumentList();
+
+    /**
+     * 级联卸载：物理清除 MySQL 数据，并发送 OpenFeign 远程同步擦除 Python 底层向量
+     */
+    void deleteDocumentAndVector(Long id);
 }

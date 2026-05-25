@@ -32,7 +32,11 @@ public class SecurityConfig {
                 // 配置路由权限拦截规则
                 .authorizeHttpRequests(auth -> auth
                         // 放行登录相关的认证接口和健康检查探针
-                        .requestMatchers("/api/v1/auth/**", "/health").permitAll()
+                        .requestMatchers("/api/v1/auth/**",
+                                "/health",
+                                "/v3/api-docs/**",      // OpenAPI 接口描述 (JSON)
+                                "/swagger-ui/**",       // Swagger UI 界面
+                                "/swagger-ui.html").permitAll()
                         // 其他所有请求都必须携带有效 Token
                         .anyRequest().authenticated()
                 )

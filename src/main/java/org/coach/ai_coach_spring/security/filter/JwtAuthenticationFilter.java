@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.coach.ai_coach_spring.security.utils.JwtUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -21,6 +22,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Autowired
     private JwtUtils jwtUtils;
 
+    @Autowired
+    private StringRedisTemplate redisTemplate;
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
         final String authHeader = request.getHeader("Authorization");
@@ -35,15 +39,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         // 2. 提取Token
         jwt = authHeader.substring(7);
+
+        // 3. 增强安全过滤闭环：拦截处于 Redis 强制退出黑名单中的废弃无状态 Token
+        Boolean isBlacklisted = redisTemplate.hasKey("jwt:blacklist:" + jwt);
+        if (Boolean.TRUE.equals(isBlacklisted)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         try {
             username = jwtUtils.extractUsername(jwt);
 
-            // 3. 如果解析到了username，并且当前上下文中没有认证信息
+            // 4. 如果解析到了username，并且当前上下文中没有认证信息
             if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                // 此处为了配合架构简化，暂不查数据库，直接信任解析出的合法Token
                 if (jwtUtils.validateToken(jwt, username)) {
                     UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
-                            username, null, new ArrayList<>() // 这里先给空权限列表，后续可以扩充RBAC
+                            username, null, new ArrayList<>()
                     );
                     authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                     // 强制存入 Security 上下文
@@ -51,7 +62,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 }
             }
         } catch (Exception e) {
-            // Token解析失败或已过期，记录日志并放行（上下文仍为未认证）
             logger.error("JWT 解析异常或已失效: " + e.getMessage());
         }
 
